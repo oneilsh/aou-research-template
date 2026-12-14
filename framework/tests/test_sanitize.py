@@ -39,3 +39,18 @@ def test_tee_sanitize_writes_only_clean_lines(tmp_path):
     text = out.read_text()
     assert "mean = 4.2" in text
     assert "person_id" not in text
+
+
+def test_tee_sanitize_reports_drop_counts(tmp_path):
+    import sys
+    from utilities.sanitize import run_subprocess_tee_sanitize
+    summary = tmp_path / "summary.md"
+    stats = {}
+    rc = run_subprocess_tee_sanitize(
+        [sys.executable, "-c",
+         "print('person_id 1'); print('[CONTEXT ratelimit_period=x'); print('ok')"],
+        summary, stats=stats,
+    )
+    assert rc == 0
+    assert stats == {"scrubbed": 1, "noise": 1}
+    assert summary.read_text() == "ok\n"

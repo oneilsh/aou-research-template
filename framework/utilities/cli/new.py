@@ -7,6 +7,8 @@ import datetime as _dt
 import sys
 from pathlib import Path
 
+_TEMPLATED_SUFFIXES = {".md", ".yaml", ".yml"}
+
 
 def scaffold(slug: str, experiments_dir: Path, template_dir: Path, today: str) -> Path:
     out_dir = experiments_dir / f"{today}-{slug}"
@@ -15,8 +17,14 @@ def scaffold(slug: str, experiments_dir: Path, template_dir: Path, today: str) -
     out_dir.mkdir(parents=True)
     subs = dict(slug=slug, date=today)
     for src in sorted(template_dir.iterdir()):
-        if src.is_file():
-            (out_dir / src.name).write_text(src.read_text().format(**subs))
+        if not src.is_file():
+            continue
+        text = src.read_text()
+        # Only docs/config are templated; code (R, SQL, ...) is copied verbatim
+        # so its braces don't need escaping.
+        if src.suffix in _TEMPLATED_SUFFIXES:
+            text = text.format(**subs)
+        (out_dir / src.name).write_text(text)
     return out_dir
 
 
