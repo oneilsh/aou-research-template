@@ -15,11 +15,14 @@ on.exit(try(DBI::dbDisconnect(con, shutdown = TRUE), silent = TRUE), add = TRUE)
 
 sql <- paste(readLines(cfg$sql_file), collapse = "\n")
 dat <- DBI::dbGetQuery(con, sql)            # row-level; stays in memory
+# BigQuery COUNT() arrives as integer64 (see pick_connection); t.test needs double.
+dat$n_conditions <- as.numeric(dat$n_conditions)
 
 res <- t.test(n_conditions ~ grp, data = dat)
 grp_means <- tapply(dat$n_conditions, dat$grp, mean)
+grp_n <- table(dat$grp)
 cat(sprintf("[demo] group sizes: %s\n",
-            paste(names(table(dat$grp)), table(dat$grp), sep="=", collapse=" ")))
+            paste(names(grp_n), fmt_count(as.vector(grp_n)), sep="=", collapse=" ")))
 cat(sprintf("[demo] mean(n_conditions): %s\n",
             paste(names(grp_means), round(grp_means, 2), sep="=", collapse=" ")))
 cat(sprintf("[demo] Welch t = %.3f, df = %.1f, p = %.4g\n",
@@ -37,4 +40,6 @@ bp <- barplot(grp_means, ylim = c(0, max(grp_means + 2 * ses)),
               main = "Mean conditions by group (aggregate)")
 arrows(bp, grp_means - ses, bp, grp_means + ses, angle = 90, code = 3, length = 0.05)
 invisible(dev.off())
-cat(sprintf("[demo] wrote aggregate plot to %s\n", file.path(out_dir, "demo_effect.png")))
+# Print the file name only: out_dir may be an absolute bucket path (RUNS_ROOT),
+# which would make the committed summary.md machine-specific.
+cat("[demo] wrote aggregate plot demo_effect.png to the run's out_dir\n")

@@ -1,32 +1,64 @@
 #!/usr/bin/env Rscript
-# Fetch the OHDSI Eunomia synthetic OMOP dataset and persist it as a DuckDB
-# file at data/eunomia.duckdb. Nothing licensed is committed — each user pulls
-# OHDSI's public, Apache-2.0 dataset. data/ is gitignored.
+# Build the local synthetic OMOP fixture at data/eunomia.duckdb (gitignored).
 #
-# VERIFY: the exact Eunomia API differs across versions. This targets Eunomia
-# 2.x (DuckDB backend). If the call below errors, check
-# `?Eunomia::getEunomiaConnectionDetails` for your installed version.
+# Downloads OHDSI's public, Apache-2.0 Eunomia "GiBleed" dataset (a zip of CDM
+# CSVs) and loads each CSV into DuckDB with read_csv. No Java, rJava,
+# DatabaseConnector or Eunomia package needed: the Eunomia package path broke
+# whenever the JVM's CPU architecture differed from R's (e.g. a leftover Intel
+# JDK on Apple Silicon).
 #
-# API NOTE (installed Eunomia 2.1.0): getEunomiaConnectionDetails() defaults to
-# SQLite and does not accept a databaseFile path directly for DuckDB output.
-# Instead, getDatabaseFile("GiBleed", dbms="duckdb", databaseFile=out) is used,
-# which downloads the GiBleed synthetic CDM and writes a DuckDB file at `out`.
-suppressPackageStartupMessages({ library(DBI); library(duckdb); library(Eunomia) })
+# Trade-off: column types are inferred by DuckDB rather than taken from the CDM
+# DDL. That's fine for a dev fixture; don't rely on exact types matching the CDR.
+#
+# Known data quirk: GiBleed has observation_period rows with no matching person.
+# That's the fixture, not a bug in your join.
+#
+# Override the source with EUNOMIA_URL (e.g. a mirror or a local file:// path).
+suppressPackageStartupMessages({ library(DBI); library(duckdb) })
 
+if (getRversion() < "4.4") {
+  message("NOTE: R ", getRversion(), " is old. CRAN publishes macOS/Windows binaries ",
+          "only for recent R releases; on old R, duckdb compiles from source and often fails.")
+}
+
+url <- Sys.getenv("EUNOMIA_URL",
+  "https://raw.githubusercontent.com/OHDSI/EunomiaDatasets/main/datasets/GiBleed/GiBleed_5.3.zip")
 dir.create("data", showWarnings = FALSE)
 out <- "data/eunomia.duckdb"
 
-# getDatabaseFile builds (or downloads then builds) a DuckDB-backed synthetic
-# CDM at the given path. "GiBleed" is the default Eunomia dataset.
-# (Eunomia 2.x: use getDatabaseFile instead of getEunomiaConnectionDetails,
-#  which targets SQLite only in this version.)
-db_path <- Eunomia::getDatabaseFile("GiBleed", dbms = "duckdb", databaseFile = out,
-                                    overwrite = TRUE)
-message("Wrote ", db_path)
+tmp <- tempfile("eunomia_")
+dir.create(tmp)
+on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+zip <- file.path(tmp, "eunomia.zip")
+message("Downloading ", url)
+options(timeout = max(600, getOption("timeout")))
+utils::download.file(url, zip, mode = "wb", quiet = TRUE)
+utils::unzip(zip, exdir = tmp)
 
-# Sanity check: confirm core OMOP tables are present.
-con <- DBI::dbConnect(duckdb::duckdb(), dbdir = out, read_only = TRUE)
+csvs <- list.files(tmp, pattern = "\\.csv$", recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+csvs <- csvs[!grepl("__MACOSX", csvs, fixed = TRUE)]
+if (length(csvs) == 0) stop("No CSVs found in ", url)
+
+if (file.exists(out)) file.remove(out)
+drv <- if ("shared_home" %in% names(formals(duckdb::duckdb))) duckdb::duckdb(shared_home = FALSE) else duckdb::duckdb()
+con <- DBI::dbConnect(drv, dbdir = out)
+for (f in csvs) {
+  tbl <- tolower(tools::file_path_sans_ext(basename(f)))
+  DBI::dbExecute(con, sprintf(
+    "CREATE TABLE %s AS SELECT * FROM read_csv(%s, header = true, sample_size = -1)",
+    DBI::dbQuoteIdentifier(con, tbl), DBI::dbQuoteString(con, f)))
+  # CDM CSVs use UPPERCASE headers; the SQL here (and the CDR) uses lowercase.
+  for (col in DBI::dbListFields(con, tbl)) {
+    if (col != tolower(col)) {
+      DBI::dbExecute(con, sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s",
+        DBI::dbQuoteIdentifier(con, tbl), DBI::dbQuoteIdentifier(con, col),
+        DBI::dbQuoteIdentifier(con, tolower(col))))
+    }
+  }
+}
 tbls <- tolower(DBI::dbListTables(con))
 DBI::dbDisconnect(con, shutdown = TRUE)
-stopifnot(all(c("person", "condition_occurrence") %in% tbls))
-message("OK: person + condition_occurrence present.")
+
+# Sanity check: confirm core OMOP tables are present.
+stopifnot(all(c("person", "condition_occurrence", "concept") %in% tbls))
+message("Wrote ", out, " (", length(tbls), " tables). OK: person + condition_occurrence present.")

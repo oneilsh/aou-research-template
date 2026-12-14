@@ -1,6 +1,7 @@
 # Run configuration for this experiment.
 # Merged on top of experiments/_defaults.yaml, then handed to the entrypoint as
 # `--config <path>`. Paths are repo-relative (runner CWD = repo root).
-# Point `entrypoint` at your analysis script in this folder.
+# The runner also injects `out_dir` (where to write outputs) and `experiment`
+# (this folder's name). Replace the stub analysis.R / cohort.sql with your own.
 entrypoint: Rscript experiments/{date}-{slug}/analysis.R
 sql_file: experiments/{date}-{slug}/cohort.sql

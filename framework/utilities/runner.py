@@ -1,13 +1,19 @@
 """Run an experiment folder: merge config, dispatch its entrypoint, capture
-*scrubbed* output into the experiment's own runs/summary.md.
+*scrubbed* output into the run dir's summary.md.
+
+The run dir is <exp>/runs/ by default. If RUNS_ROOT is set (e.g. a bucket mount
+in Verily Workbench, so outputs survive a VM rebuild), it is
+$RUNS_ROOT/<experiment-folder>/ instead.
 
 The entrypoint can be any command in any language. The effective config is
-written to <exp>/runs/config.yaml and passed as `--config <path>`; the runner
-injects `out_dir` (the runs dir) so the entrypoint knows where to write.
+written to <run dir>/config.yaml and passed as `--config <path>`; the runner
+injects `out_dir` (the run dir) so the entrypoint knows where to write, and
+`experiment` (the folder name) so it knows which experiment it belongs to.
 """
 from __future__ import annotations
 
 import datetime as _dt
+import os
 import re
 import shlex
 from pathlib import Path
@@ -65,15 +71,29 @@ def _utc_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def run_experiment(exp_dir: Path, defaults_path: Path) -> int:
+_UNSET = object()
+
+
+def run_dir_for(exp_dir: Path, runs_root: str | Path | None) -> Path:
+    """Where a run's outputs go: $RUNS_ROOT/<exp-folder>/ if set, else <exp>/runs/."""
+    if runs_root:
+        return Path(runs_root).expanduser() / exp_dir.name
+    return exp_dir / "runs"
+
+
+def run_experiment(exp_dir: Path, defaults_path: Path, runs_root=_UNSET) -> int:
+    """Run one experiment. `runs_root` defaults to the RUNS_ROOT env var."""
     cfg = effective_config(exp_dir, defaults_path)
     entrypoint = cfg.get("entrypoint")
     if not entrypoint:
         raise ValueError(f"{exp_dir}: effective config missing 'entrypoint'")
 
-    run_dir = exp_dir / "runs"
+    if runs_root is _UNSET:
+        runs_root = os.environ.get("RUNS_ROOT") or None
+    run_dir = run_dir_for(exp_dir, runs_root)
     run_dir.mkdir(parents=True, exist_ok=True)
     cfg["out_dir"] = str(run_dir)
+    cfg["experiment"] = exp_dir.name
 
     config_path = run_dir / "config.yaml"
     config_path.write_text(yaml.safe_dump(cfg, sort_keys=True))
@@ -84,8 +104,12 @@ def run_experiment(exp_dir: Path, defaults_path: Path) -> int:
         f.write(f"entrypoint: {entrypoint}\n\n")
 
     cmd = shlex.split(entrypoint) + ["--config", str(config_path)]
-    rc = run_subprocess_tee_sanitize(cmd, summary_path, DROP_PATTERNS)
+    stats: dict = {}
+    rc = run_subprocess_tee_sanitize(cmd, summary_path, DROP_PATTERNS, stats=stats)
 
     with summary_path.open("a") as f:
+        f.write(f"\n{stats['scrubbed']} line(s) scrubbed (matched PATIENT_PATTERNS); "
+                f"{stats['noise']} log-noise line(s) dropped.\n")
         f.write(f"\n### Session complete (exit {rc})\n")
+    print(f"[run] scrubbed record: {summary_path}")
     return rc

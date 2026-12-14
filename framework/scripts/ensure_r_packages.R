@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Install the R packages the AoU/BigQuery run path needs — binaries when we can,
 # and only the ones that are actually missing. Idempotent: safe to run every
-# `make setup-workspace`. Local-only deps (duckdb, Eunomia) are NOT here; see
+# `make setup-workspace`. The local-only dep (duckdb) is NOT here; see
 # GETTING_STARTED.md for the laptop set.
 
 pkgs <- c("DBI", "bigrquery", "digest", "yaml")

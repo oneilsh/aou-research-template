@@ -14,6 +14,7 @@ new-experiment = "utilities.cli.new:main"
 new-decision = "utilities.cli.newdoc:main_decision"
 new-insight = "utilities.cli.newdoc:main_insight"
 setup-workspace = "utilities.workspace:main"
+cache-list = "utilities.cache:main"
 
 [build-system]
 requires = ["setuptools>=68"]

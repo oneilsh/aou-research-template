@@ -23,6 +23,9 @@ Your job is to make the safe path the easy path.
 - NOT OK: any row-level / per-person output. It does not cross back at all.
 - Hashing an id (`hash_id()` in framework/shared/utilities.R) is only a fallback
   for the rare case a single id must be named — not a license to emit row-level data.
+- AoU's dissemination policy forbids showing participant counts of 1–20. Print
+  every count through `fmt_count()` (framework/shared/utilities.R), which renders
+  those as `<=20`.
 - When inspecting per-person data interactively, reduce to an aggregate first
   (e.g. group counts or means) rather than printing raw rows — the scrubber drops
   a `person_id` header line but cannot catch the bare numeric rows beneath a raw
@@ -32,11 +35,16 @@ Your job is to make the safe path the easy path.
 
 Run analyses through `make run-exp` (which calls the `run-experiment` console script).
 It streams output live but writes only a *scrubbed* copy to
-`experiments/<exp>/runs/summary.md`. That scrubbing — `framework/utilities/sanitize.py` — is what
+`experiments/<exp>/runs/summary.md` (or `$RUNS_ROOT/<exp>/summary.md` when
+`RUNS_ROOT` is set, as it should be in Workbench, where VM disks don't persist).
+Each session ends with a count of scrubbed lines; a non-zero count you didn't
+expect means some output silently went missing. That scrubbing — `framework/utilities/sanitize.py` — is what
 makes the paste-back step trustworthy. If you add output that prints anything
 per-person, extend `PATIENT_PATTERNS` there. Experiment `entrypoint` values must
 be repo-relative paths (not absolute), since the runner records them verbatim
-into the committed `summary.md`.
+into the committed `summary.md`. For the same reason, don't print `out_dir` or
+other absolute paths from an analysis; print file names only. The runner injects
+`out_dir` and `experiment` (the folder name) into each run's config.
 
 ## Layout and boundaries
 
@@ -54,7 +62,15 @@ into the committed `summary.md`.
 
 The same SQL runs both places via `pick_connection()`: DuckDB over the local
 Eunomia fixture (`make setup-data`) on the laptop, BigQuery over the CDR in AoU.
-Develop and test locally; the human runs the AoU pass.
+Develop and test locally; the human runs the AoU pass (`make aou-run SLUG=...`).
+
+- BigQuery INT64 arrives as `bit64::integer64` (`pick_connection()` sets
+  `bigint = "integer64"`, since R integers overflow to NA past ~2.1e9). Convert with
+  `as.numeric()` before modelling; DuckDB returns doubles, so local tests won't
+  catch a missing conversion.
+- For expensive queries use `cached_query(con, sql, name, experiment = cfg$experiment)`.
+  It caches under `CACHE_ROOT` keyed on CDR + SQL; `make cache-list` shows the
+  manifest. The cache never crosses the air-gap; prefer caching aggregates.
 
 ## Testing
 

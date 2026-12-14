@@ -51,6 +51,7 @@ class _SignalReceived(Exception):
 
 def run_subprocess_tee_sanitize(
     cmd: list[str], summary_path: Path, patterns: list[re.Pattern] | None = None,
+    stats: dict | None = None,
 ) -> int:
     """Run `cmd`; stream stdout live; append only sanitized lines to summary_path.
 
@@ -58,9 +59,17 @@ def run_subprocess_tee_sanitize(
     survive `sanitize_line` are also appended to `summary_path`. On SIGTERM/SIGINT
     a `### Killed (signal: N)` marker is written and 130 is returned; otherwise
     the child's exit code is returned.
+
+    If `stats` is given it is filled with how many lines were dropped:
+    `scrubbed` (matched PATIENT_PATTERNS) and `noise` (everything else dropped).
+    Counts only — never the dropped text — so silent loss becomes visible
+    without leaking anything.
     """
     if patterns is None:
         patterns = DROP_PATTERNS
+    if stats is None:
+        stats = {}
+    stats.update(scrubbed=0, noise=0)
 
     def _handler(signum, frame):  # noqa: ARG001 — frame unused
         raise _SignalReceived(signum)
@@ -81,6 +90,10 @@ def run_subprocess_tee_sanitize(
                 if clean is not None:
                     fout.write(clean)
                     fout.flush()
+                elif sanitize_line(line, PATIENT_PATTERNS) is None:
+                    stats["scrubbed"] += 1
+                else:
+                    stats["noise"] += 1
         return proc.wait()
     except _SignalReceived as sig:
         with summary_path.open("a") as fout:
